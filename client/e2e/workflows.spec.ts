@@ -14,6 +14,10 @@ async function signInAs(page: Page, role: "RECRUITER" | "ADMIN") {
   await page.getByRole("button", { name: "Sign in" }).click();
 }
 
+test.beforeEach(async ({ page }) => {
+  await page.route("**/api/auth/config", (route) => route.fulfill({ json: { emailMode: "enabled" } }));
+});
+
 test("public landing page has no automated WCAG 2.1 A/AA violations", async ({ page }) => {
   await page.route("**/api/auth/me", (route) => route.fulfill({ status: 401, json: { error: { message: "Sign in required" } } }));
   await page.route("**/api/jobs**", (route) => route.fulfill({ json: { items: [], pagination: { total: 0, totalPages: 0 } } }));
@@ -119,6 +123,68 @@ test("registration stays signed out until email verification and reset requests 
   await page.getByLabel("Email address").fill("ava@example.test");
   await page.getByRole("button", { name: "Send reset link" }).click();
   await expect(page.getByRole("status")).toContainText(/if an account exists/i);
+});
+
+test("disabled email mode supports registration and login without email actions", async ({ page }) => {
+  await page.route("**/api/auth/config", (route) => route.fulfill({ json: { emailMode: "disabled" } }));
+  await page.route("**/api/auth/me", (route) => route.fulfill({ status: 401, json: { error: { message: "Sign in required" } } }));
+  await page.route("**/api/auth/register", (route) => route.fulfill({
+    status: 201,
+    json: { message: "Account created. Email verification is temporarily disabled; you can now sign in." },
+  }));
+  await page.route("**/api/auth/login", (route) => route.fulfill({
+    json: { user: { id: "student-demo", name: "Ava Student", email: "ava@example.test", role: "STUDENT" } },
+    headers: { "Set-Cookie": "skillbridge_session=demo-session; HttpOnly; SameSite=Lax; Path=/; Max-Age=600" },
+  }));
+  await page.route("**/api/student/dashboard", (route) => route.fulfill({
+    json: { applications: { total: 0, counts: {}, recent: [] }, savedJobs: 0, recommendations: [] },
+  }));
+  let verificationRequests = 0;
+  await page.route("**/api/auth/verify-email", (route) => {
+    verificationRequests += 1;
+    return route.fulfill({ json: { message: "Email verification is temporarily disabled." } });
+  });
+
+  await page.goto("/register");
+  await expect(page.getByRole("note")).toContainText(/email verification is temporarily disabled/i);
+  await page.getByLabel("Full name").fill("Ava Student");
+  await page.getByLabel("Email address").fill("ava@example.test");
+  await page.getByLabel("Password").fill("password123");
+  await page.getByRole("button", { name: "Create account" }).click();
+  await expect(page.getByRole("status")).toContainText(/temporarily disabled.*sign in/i);
+  await expect(page.getByText(/check your email/i)).toHaveCount(0);
+
+  await page.getByRole("link", { name: "Sign in" }).click();
+  await expect(page.getByRole("note")).toContainText(/sign in without verifying/i);
+  await page.getByLabel("Email address").fill("ava@example.test");
+  await page.getByLabel("Password").fill("password123");
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/student\/dashboard$/);
+
+  await page.goto("/forgot-password");
+  await expect(page.getByRole("status")).toContainText(/password reset by email is temporarily unavailable/i);
+  await expect(page.getByRole("button", { name: "Send reset link" })).toHaveCount(0);
+  await page.goto(`/verify-email?token=${"v".repeat(48)}`);
+  await expect(page.getByRole("status")).toContainText(/email verification is temporarily disabled/i);
+  expect(verificationRequests).toBe(0);
+  await page.goto(`/reset-password?token=${"r".repeat(48)}`);
+  await expect(page.getByRole("note")).toContainText(/previously issued valid reset link/i);
+});
+
+test("disabled email mode reports verification as unavailable without marking it successful", async ({ page }) => {
+  await page.route("**/api/auth/config", (route) => route.fulfill({ json: { emailMode: "disabled" } }));
+  await page.route("**/api/auth/me", (route) => route.fulfill({ status: 401, json: { error: { message: "Sign in required" } } }));
+  let verificationRequests = 0;
+  await page.route("**/api/auth/verify-email", (route) => {
+    verificationRequests += 1;
+    return route.fulfill({ json: { message: "Email verification is temporarily disabled." } });
+  });
+
+  await page.goto(`/verify-email?token=${"v".repeat(48)}`);
+  await expect(page.getByRole("status")).toContainText(/email verification is temporarily disabled/i);
+  await expect(page.getByRole("status")).not.toHaveClass(/success/);
+  expect(new URL(page.url()).search).toBe("");
+  expect(verificationRequests).toBe(0);
 });
 
 test("account action tokens are removed from the address bar before API exchange", async ({ page }) => {

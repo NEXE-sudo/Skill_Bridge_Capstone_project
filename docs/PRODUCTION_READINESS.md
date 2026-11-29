@@ -9,7 +9,7 @@ This checklist records implementation and verification evidence from this reposi
 ## Verified implementation and local checks
 
 - [x] Student, recruiter, and administrator API routes enforce role checks and current account status.
-- [x] Registration restricts roles, requires email verification before login, and does not issue a session at signup. Login, logout, expiry/revocation, password reset, and suspended-account behavior have integration coverage.
+- [x] Registration restricts roles and does not issue a session at signup. Email verification is required when `AUTH_EMAIL_MODE=enabled`; the explicit temporary disabled mode bypasses only that check. Login, logout, expiry/revocation, password reset, and suspended-account behavior have integration coverage.
 - [x] JWT session IDs are persisted, checked on authenticated requests, expired/revoked on logout, and invalidated by account suspension and password reset.
 - [x] Recruiters can only manage their own listings and access applicants/resumes connected to their own listings.
 - [x] Applications have a database uniqueness constraint and duplicate submissions return a conflict response.
@@ -23,9 +23,9 @@ This checklist records implementation and verification evidence from this reposi
 - [x] Auth tokens are hashed at rest, single-use, and expiring; a regression test covers expired reset-token rejection.
 - [x] The auth cleanup command was exercised with expired and active test records; it removed expired/old records and preserved active records.
 - [x] CORS allow/deny behavior, baseline security headers, readiness, Redis-store failure behavior, application ownership, and admin audit behavior have integration coverage.
-- [x] Frontend API requests use cookies and CSRF headers rather than local-storage bearer tokens; Playwright checks student login/logout, recruiter listing status changes, admin navigation, registration verification messaging, and reset-request privacy.
+- [x] Frontend API requests use cookies and CSRF headers rather than local-storage bearer tokens; Playwright checks student login/logout, recruiter listing status changes, admin navigation, enabled-mode verification/reset messaging, and disabled-mode registration/login/verification/reset messaging.
 - [x] Automated axe scan on the public landing page found no WCAG 2.1 A/AA violations. This does not substitute for manual screen-reader, keyboard, or all-route review.
-- [x] Local checks passed: typecheck, lint, backend integration/frontend component tests, 6 Chromium E2E tests, production build, Prisma validation and migration status, all/production npm audits (zero advisories), development and production Compose validation, and API runtime, migration, and web image builds.
+- [x] Email-mode change checks passed: backend/frontend typecheck and lint, database-independent backend tests, frontend component tests, 8 Chromium E2E tests, and production build. The database-backed backend suite was attempted but could not be verified in the current environment; see [implementation verification](./IMPLEMENTATION_STATUS.md).
 
 ## Critical priority
 

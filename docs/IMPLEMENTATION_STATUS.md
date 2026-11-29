@@ -4,6 +4,7 @@
 
 - Student, recruiter, and administrator role-protected workflows.
 - Account registration, email verification, login, persisted revocable cookie sessions, logout, password reset, and account suspension checks.
+- Configurable email delivery (`AUTH_EMAIL_MODE=enabled|disabled`): enabled remains the default; temporary disabled mode auto-verifies new accounts, bypasses only email verification, and makes email-based reset requests unavailable without SMTP.
 - Public job search with validated filters, newest/oldest ordering, and pagination.
 - Recruiter listing ownership checks, applicant filtering/pagination, and resume access restricted to applicants for the recruiter's own jobs.
 - Draft-only recruiter listing deletion; closed listings can be reopened without removing application history.
@@ -18,14 +19,15 @@
 
 ## Current verification evidence
 
-At the latest local verification:
+For the email-mode change:
 
 - Backend/frontend type checks and lint passed.
-- All backend integration and frontend component tests passed with local PostgreSQL and Redis configured.
-- All 6 Chromium end-to-end tests passed; the landing-page axe scan reported no automated WCAG 2.1 A/AA violations.
-- Production build, Prisma schema validation/migration status, both Compose config checks, full and production-only npm audits, and all three production Docker image builds passed.
+- Database-independent backend tests passed (12), including email configuration/provider tests (3); frontend component tests passed (8).
+- All 8 Chromium end-to-end tests passed, including disabled-mode registration/login and verification/reset messaging; the landing-page axe scan reported no automated WCAG 2.1 A/AA violations.
+- Production build passed.
+- The full backend test command was attempted, but its PostgreSQL-backed API suite failed during Prisma test-user setup. The Docker daemon was unavailable, so database-backed integration tests could not be verified in this environment.
 
-These checks do not prove that hosted deployment, production database, email delivery, cloud storage policies, ingress, backups, restore, or external monitoring work.
+These checks do not prove that hosted deployment, production database, live email delivery, cloud storage policies, ingress, backups, restore, or external monitoring work.
 
 ## Remaining release work
 
