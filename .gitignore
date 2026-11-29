@@ -8,4 +8,8 @@ coverage/
 client/test-results/
 client/playwright-report/
 *.log
+*.docx
+*.DOCX
+*.pdf
+*.PDF
 .DS_Store
