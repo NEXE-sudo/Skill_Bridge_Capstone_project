@@ -97,8 +97,10 @@ The Compose file and images were validated locally; bucket policies, SMTP delive
 
 ## Vercel deployment
 
-Set the Vercel project's Root Directory to the repository root. The root `vercel.json` builds both workspaces, serves the Vite output from `client/dist`, routes the Express API through `api/[...path].ts`, and sends browser routes to the SPA entry point.
+Set the Vercel project's Root Directory to the repository root. The root `vercel.json` defines a Vite `client` service and an Express `server` service. Requests under `/api/` are routed to the server unchanged; all other paths are routed to the client. The browser calls the API through same-origin `/api/...` paths.
 
-Configure production environment variables in Vercel: `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET` (at least 32 characters), `CLIENT_ORIGIN` and `PUBLIC_APP_URL` (the deployed site URL), `RESUME_STORAGE_PROVIDER=s3`, `RESUME_S3_BUCKET`, `RESUME_S3_REGION`, and `SMTP_URL` plus `EMAIL_FROM`. Set any S3 endpoint, path-style, and KMS options required by your provider. Use managed services reachable from the Vercel Function. Apply Prisma migrations with `npx prisma migrate deploy` before sending traffic; the build only generates Prisma Client.
+No Vercel service binding is needed: the client makes browser requests through public routing, and the server does not call the client service. PostgreSQL, Redis, S3-compatible storage, and SMTP are external dependencies, not Vercel application services.
+
+Configure production environment variables for the server service: `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET` (at least 32 characters), `CLIENT_ORIGIN` and `PUBLIC_APP_URL` (the deployed site URL), `RESUME_STORAGE_PROVIDER=s3`, `RESUME_S3_BUCKET`, `RESUME_S3_REGION`, and `SMTP_URL` plus `EMAIL_FROM`. Set any S3 endpoint, path-style, and KMS options required by your provider. Use managed services reachable from Vercel. Apply Prisma migrations with `npx prisma migrate deploy` before sending traffic; the service build generates Prisma Client.
 
 Resume uploads are limited to 4 MB to stay within Vercel Function request-size limits.

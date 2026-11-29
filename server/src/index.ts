@@ -950,6 +950,7 @@ app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
 });
 
 export { app, prisma };
+export default app;
 
 const isMainModule = process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMainModule && process.env.NODE_ENV !== "test") {
