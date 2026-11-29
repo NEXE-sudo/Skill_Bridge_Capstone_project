@@ -15,17 +15,15 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { PrismaPg } from "@prisma/adapter-pg";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { AccountTokenType, Prisma, PrismaClient, Role, JobStatus, ApplicationStatus } from "@prisma/client";
+import { randomBytes, randomUUID } from "node:crypto";
+import { Prisma, PrismaClient, Role, JobStatus, ApplicationStatus } from "@prisma/client";
 import { createResumeStorage } from "./resumeStorage.js";
-import { emailProvider, getAuthEmailMode, validateEmailConfiguration } from "./email.js";
 
 const app = express();
 const require = createRequire(import.meta.url);
 const helmet: (options?: HelmetOptions) => RequestHandler = require("helmet");
 const envFile = [path.resolve(process.cwd(), ".env"), path.resolve(process.cwd(), "../.env")].find((candidate) => fs.existsSync(candidate));
 if (envFile) dotenv.config({ path: envFile });
-validateEmailConfiguration(process.env);
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error("DATABASE_URL must be configured");
 const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: databaseUrl }) });
@@ -190,38 +188,7 @@ const registerSchema = z.object({
   role: z.enum(["STUDENT", "RECRUITER"]),
 });
 
-function hashAccountToken(token: string) {
-  return createHash("sha256").update(token).digest("hex");
-}
-
-async function issueAccountToken(userId: string, type: AccountTokenType, lifetimeMs: number) {
-  const token = randomBytes(32).toString("base64url");
-  await prisma.$transaction([
-    prisma.accountToken.updateMany({ where: { userId, type, consumedAt: null }, data: { consumedAt: new Date() } }),
-    prisma.accountToken.create({
-      data: { userId, type, tokenHash: hashAccountToken(token), expiresAt: new Date(Date.now() + lifetimeMs) },
-    }),
-  ]);
-  return token;
-}
-
-function accountActionUrl(route: string, token: string) {
-  const origin = process.env.PUBLIC_APP_URL ?? clientOrigins?.[0] ?? "http://localhost:5173";
-  const url = new URL(route, origin);
-  url.searchParams.set("token", token);
-  return url.toString();
-}
-
-async function findValidAccountToken(token: string, type: AccountTokenType) {
-  return prisma.accountToken.findUnique({
-    where: { tokenHash: hashAccountToken(token) },
-    include: { user: { select: { id: true, name: true, email: true, emailVerifiedAt: true } } },
-  }).then((record) => record && record.type === type && !record.consumedAt && record.expiresAt > new Date() ? record : null);
-}
-
 app.get("/api/health", (_req, res) => res.json({ status: "ok", timestamp: new Date().toISOString() }));
-
-app.get("/api/auth/config", (_req, res) => res.json({ emailMode: getAuthEmailMode() }));
 
 app.get("/api/ready", async (_req, res) => {
   try {
@@ -237,76 +204,20 @@ app.get("/api/ready", async (_req, res) => {
 app.post("/api/auth/register", authRateLimit, validate(registerSchema), async (req, res, next) => {
   try {
     const { name, email, password, role } = req.body;
-    const emailMode = getAuthEmailMode();
     const existing = await prisma.user.findUnique({ where: { email } });
     if (existing) return res.status(409).json({ error: { code: "EMAIL_EXISTS", message: "An account already exists for this email" } });
     const passwordHash = await bcrypt.hash(password, 12);
-    const user = await prisma.user.create({
+    await prisma.user.create({
       data: {
-        name, email, passwordHash, role: role as Role, emailVerifiedAt: emailMode === "disabled" ? new Date() : null,
+        name, email, passwordHash, role: role as Role,
         ...(role === "STUDENT" ? { studentProfile: { create: {} } } : { recruiterProfile: { create: {} } }),
       },
     });
-    if (emailMode === "enabled") {
-      const token = await issueAccountToken(user.id, AccountTokenType.EMAIL_VERIFICATION, 24 * 60 * 60 * 1000);
-      await emailProvider.send({
-        to: user.email,
-        subject: "Verify your SkillBridge email",
-        text: `Hello ${user.name}, verify your email within 24 hours: ${accountActionUrl("/verify-email", token)}`,
-      });
-    }
-    res.status(201).json({
-      message: emailMode === "disabled"
-        ? "Account created. Email verification is temporarily disabled; you can now sign in."
-        : "Account created. Check your email to verify your address before signing in.",
-    });
+    res.status(201).json({ message: "Account created. You can now sign in." });
   } catch (error) {
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") return res.status(409).json({ error: { code: "EMAIL_EXISTS", message: "An account already exists for this email" } });
     next(error);
   }
-});
-
-app.post("/api/auth/verify-email", authRateLimit, async (req, res, next) => {
-  try {
-    if (getAuthEmailMode() === "disabled") {
-      return res.json({ message: "Email verification is temporarily disabled. You can sign in." });
-    }
-    const parsed = z.object({ token: z.string().min(40).max(64) }).safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: { code: "INVALID_TOKEN", message: "Verification link is invalid or expired" } });
-    const accountToken = await findValidAccountToken(parsed.data.token, AccountTokenType.EMAIL_VERIFICATION);
-    if (!accountToken) return res.status(400).json({ error: { code: "INVALID_TOKEN", message: "Verification link is invalid or expired" } });
-    const consumed = await prisma.$transaction(async (transaction) => {
-      const result = await transaction.accountToken.updateMany({
-        where: { id: accountToken.id, consumedAt: null, expiresAt: { gt: new Date() } },
-        data: { consumedAt: new Date() },
-      });
-      if (result.count !== 1) return false;
-      await transaction.user.update({ where: { id: accountToken.userId }, data: { emailVerifiedAt: new Date() } });
-      return true;
-    });
-    if (!consumed) return res.status(400).json({ error: { code: "INVALID_TOKEN", message: "Verification link is invalid or expired" } });
-    res.json({ message: "Email verified. You can now sign in." });
-  } catch (error) { next(error); }
-});
-
-app.post("/api/auth/email-verification/resend", authRateLimit, async (req, res, next) => {
-  try {
-    const parsed = z.object({ email: z.email().transform((value) => value.toLowerCase()) }).safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Enter a valid email address" } });
-    if (getAuthEmailMode() === "disabled") {
-      return res.status(202).json({ message: "Email verification is temporarily disabled. You can sign in without verifying your email." });
-    }
-    const user = await prisma.user.findUnique({ where: { email: parsed.data.email } });
-    if (user && !user.emailVerifiedAt) {
-      const token = await issueAccountToken(user.id, AccountTokenType.EMAIL_VERIFICATION, 24 * 60 * 60 * 1000);
-      await emailProvider.send({
-        to: user.email,
-        subject: "Verify your SkillBridge email",
-        text: `Hello ${user.name}, verify your email within 24 hours: ${accountActionUrl("/verify-email", token)}`,
-      });
-    }
-    res.status(202).json({ message: "If the account needs verification, an email will be sent." });
-  } catch (error) { next(error); }
 });
 
 app.post("/api/auth/login", authRateLimit, async (req, res, next) => {
@@ -316,53 +227,9 @@ app.post("/api/auth/login", authRateLimit, async (req, res, next) => {
     const user = await prisma.user.findUnique({ where: { email: parsed.data.email.toLowerCase() } });
     if (!user || !(await bcrypt.compare(parsed.data.password, user.passwordHash))) return res.status(401).json({ error: { code: "INVALID_CREDENTIALS", message: "Invalid email or password" } });
     if (user.accountStatus === "SUSPENDED") return res.status(403).json({ error: { code: "ACCOUNT_SUSPENDED", message: "This account is suspended" } });
-    if (getAuthEmailMode() === "enabled" && !user.emailVerifiedAt) return res.status(403).json({ error: { code: "EMAIL_NOT_VERIFIED", message: "Verify your email address before signing in" } });
     const session = await signToken({ id: user.id, role: user.role });
     setSessionCookies(res, session);
     res.json({ user: { id: user.id, name: user.name, email: user.email, role: user.role } });
-  } catch (error) { next(error); }
-});
-
-app.post("/api/auth/password-reset/request", authRateLimit, async (req, res, next) => {
-  try {
-    const parsed = z.object({ email: z.email().transform((value) => value.toLowerCase()) }).safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: { code: "VALIDATION_ERROR", message: "Enter a valid email address" } });
-    if (getAuthEmailMode() === "disabled") {
-      return res.status(202).json({ message: "Password reset by email is temporarily unavailable." });
-    }
-    const user = await prisma.user.findUnique({ where: { email: parsed.data.email } });
-    if (user) {
-      const token = await issueAccountToken(user.id, AccountTokenType.PASSWORD_RESET, 60 * 60 * 1000);
-      await emailProvider.send({
-        to: user.email,
-        subject: "Reset your SkillBridge password",
-        text: `Hello ${user.name}, reset your password within one hour: ${accountActionUrl("/reset-password", token)}`,
-      });
-    }
-    res.status(202).json({ message: "If an account exists for this address, a password reset email will be sent." });
-  } catch (error) { next(error); }
-});
-
-app.post("/api/auth/password-reset/confirm", authRateLimit, async (req, res, next) => {
-  try {
-    const parsed = z.object({ token: z.string().min(40).max(64), password: z.string().min(8).max(72) }).safeParse(req.body);
-    if (!parsed.success) return res.status(400).json({ error: { code: "INVALID_REQUEST", message: "Reset link or password is invalid" } });
-    const accountToken = await findValidAccountToken(parsed.data.token, AccountTokenType.PASSWORD_RESET);
-    if (!accountToken) return res.status(400).json({ error: { code: "INVALID_TOKEN", message: "Reset link is invalid or expired" } });
-    const passwordHash = await bcrypt.hash(parsed.data.password, 12);
-    const consumed = await prisma.$transaction(async (transaction) => {
-      const result = await transaction.accountToken.updateMany({
-        where: { id: accountToken.id, consumedAt: null, expiresAt: { gt: new Date() } },
-        data: { consumedAt: new Date() },
-      });
-      if (result.count !== 1) return false;
-      await transaction.user.update({ where: { id: accountToken.userId }, data: { passwordHash } });
-      await transaction.sessionToken.updateMany({ where: { userId: accountToken.userId, revokedAt: null }, data: { revokedAt: new Date() } });
-      return true;
-    });
-    if (!consumed) return res.status(400).json({ error: { code: "INVALID_TOKEN", message: "Reset link is invalid or expired" } });
-    clearSessionCookies(res);
-    res.json({ message: "Password updated. Sign in with your new password." });
   } catch (error) { next(error); }
 });
 

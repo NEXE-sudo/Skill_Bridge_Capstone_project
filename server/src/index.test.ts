@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
@@ -7,7 +7,6 @@ import { JobStatus, JobType, PrismaClient, Role, WorkArrangement, ExperienceLeve
 import { PrismaPg } from "@prisma/adapter-pg";
 import { app, connectRateLimitStore, disconnectRateLimitStore } from "./index.js";
 import { LocalResumeStorage } from "./resumeStorage.js";
-import { capturedTestEmails, emailProvider } from "./email.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error("DATABASE_URL must be configured for integration tests");
@@ -61,18 +60,6 @@ function sessionToken(response: { headers: Record<string, string | string[] | un
   return cookie.slice("skillbridge_session=".length).split(";")[0];
 }
 
-function emailActionToken(text: string) {
-  const link = text.match(/https?:\/\/\S+/)?.[0];
-  if (!link) throw new Error("Email does not contain an action link");
-  const token = new URL(link).searchParams.get("token");
-  if (!token) throw new Error("Email action link does not contain a token");
-  return token;
-}
-
-function latestEmailFor(to: string) {
-  return capturedTestEmails().slice().reverse().find((message) => message.to === to);
-}
-
 async function createJob(token: string, title: string, status = JobStatus.PUBLISHED) {
   const response = await request(app).post("/api/jobs").set(auth(token)).send({
     title,
@@ -105,10 +92,6 @@ describe("production-critical API workflows", () => {
     draftJobId = await createJob(recruiter.token, "Draft recruiter opportunity", JobStatus.DRAFT);
   });
 
-  beforeEach(() => {
-    process.env.AUTH_EMAIL_MODE = "enabled";
-  });
-
   afterAll(async () => {
     await Promise.all(ownedFileKeys.map((key) => new LocalResumeStorage().delete(key)));
     await prisma.user.deleteMany({ where: { id: { in: userIds } } });
@@ -116,111 +99,39 @@ describe("production-critical API workflows", () => {
     await disconnectRateLimitStore();
   });
 
-  it("registers permitted roles, hashes passwords, rejects duplicate emails and excludes admin registration", async () => {
-    const email = `${emailPrefix}-register@skillbridge.test`;
-    const registered = await request(app).post("/api/auth/register").send({ name: "Registered User", email, password, role: "STUDENT" });
-    expect(registered.status).toBe(201);
-    expect(registered.body.message).toMatch(/verify your address/i);
-    expect(registered.body).not.toHaveProperty("token");
-    expect(registered.headers["set-cookie"]).toBeUndefined();
-    const stored = await prisma.user.findUniqueOrThrow({ where: { email } });
-    expect(stored.passwordHash).not.toBe(password);
-    expect(stored.emailVerifiedAt).toBeNull();
-    const verificationEmail = latestEmailFor(email);
-    expect(verificationEmail).toBeDefined();
-    const verificationToken = emailActionToken(verificationEmail!.text);
-    expect((await request(app).post("/api/auth/login").send({ email, password })).body.error.code).toBe("EMAIL_NOT_VERIFIED");
-    expect((await request(app).post("/api/auth/verify-email").send({ token: verificationToken })).status).toBe(200);
-    expect((await request(app).post("/api/auth/verify-email").send({ token: verificationToken })).status).toBe(400);
-    expect((await request(app).post("/api/auth/email-verification/resend").send({ email })).status).toBe(202);
-    expect((await request(app).post("/api/auth/email-verification/resend").send({ email: `${emailPrefix}-unknown@skillbridge.test` })).status).toBe(202);
+  it("registers students and recruiters, hashes passwords and permits immediate login", async () => {
+    const registrations = [
+      { name: "Registered Student", email: `${emailPrefix}-student@skillbridge.test`, role: Role.STUDENT },
+      { name: "Registered Recruiter", email: `${emailPrefix}-recruiter@skillbridge.test`, role: Role.RECRUITER },
+    ];
+    for (const { name, email, role } of registrations) {
+      const registered = await request(app).post("/api/auth/register").send({ name, email, password, role });
+      expect(registered.status).toBe(201);
+      expect(registered.body.message).toBe("Account created. You can now sign in.");
+      expect(registered.body).not.toHaveProperty("token");
+      expect(registered.headers["set-cookie"]).toBeUndefined();
+      const stored = await prisma.user.findUniqueOrThrow({ where: { email } });
+      userIds.push(stored.id);
+      expect(stored.passwordHash).not.toBe(password);
+      expect(stored.email).toBe(email);
+      if (role === Role.STUDENT) {
+        expect(await prisma.studentProfile.findUnique({ where: { userId: stored.id } })).not.toBeNull();
+      } else {
+        expect(await prisma.recruiterProfile.findUnique({ where: { userId: stored.id } })).not.toBeNull();
+      }
+
+      const login = await request(app).post("/api/auth/login").send({ email, password });
+      expect(login.status).toBe(200);
+      expect(login.body.user.role).toBe(role);
+      expect(login.body).not.toHaveProperty("token");
+      expect(login.headers["set-cookie"]).toHaveLength(2);
+    }
+
+    const email = registrations[0].email;
     const duplicate = await request(app).post("/api/auth/register").send({ name: "Duplicate User", email, password, role: "STUDENT" });
     expect(duplicate.status).toBe(409);
     const adminSignup = await request(app).post("/api/auth/register").send({ name: "Public Admin", email: `${emailPrefix}-admin@skillbridge.test`, password, role: "ADMIN" });
     expect(adminSignup.status).toBe(400);
-    userIds.push(stored.id);
-  });
-
-  it("registers and logs in students and recruiters without email when email mode is disabled", async () => {
-    process.env.AUTH_EMAIL_MODE = "disabled";
-    const emailSend = vi.spyOn(emailProvider, "send");
-    const registrations = [
-      { role: Role.STUDENT, email: `${emailPrefix}-disabled-student@skillbridge.test` },
-      { role: Role.RECRUITER, email: `${emailPrefix}-disabled-recruiter@skillbridge.test` },
-    ];
-
-    try {
-      for (const { role, email } of registrations) {
-        const registered = await request(app).post("/api/auth/register").send({
-          name: "Disabled Mode User",
-          email,
-          password,
-          role,
-        });
-        expect(registered.status).toBe(201);
-        expect(registered.body.message).toMatch(/email verification is temporarily disabled/i);
-        expect(registered.body).not.toHaveProperty("token");
-        expect(registered.headers["set-cookie"]).toBeUndefined();
-
-        const stored = await prisma.user.findUniqueOrThrow({ where: { email } });
-        userIds.push(stored.id);
-        expect(stored.passwordHash).not.toBe(password);
-        expect(stored.emailVerifiedAt).toBeInstanceOf(Date);
-        expect(await prisma.accountToken.count({ where: { userId: stored.id } })).toBe(0);
-
-        const login = await request(app).post("/api/auth/login").send({ email, password });
-        expect(login.status).toBe(200);
-        expect(login.body.user.role).toBe(role);
-        expect(login.headers["set-cookie"]).toHaveLength(2);
-        if (role === Role.STUDENT) {
-          await prisma.user.update({ where: { id: stored.id }, data: { accountStatus: "SUSPENDED" } });
-          const suspendedLogin = await request(app).post("/api/auth/login").send({ email, password });
-          expect(suspendedLogin.status).toBe(403);
-          expect(suspendedLogin.body.error.code).toBe("ACCOUNT_SUSPENDED");
-        }
-      }
-
-      expect((await request(app).get("/api/auth/config")).body).toEqual({ emailMode: "disabled" });
-      expect(emailSend).not.toHaveBeenCalled();
-
-      const adminSignup = await request(app).post("/api/auth/register").send({
-        name: "Disabled Mode Admin",
-        email: `${emailPrefix}-disabled-admin@skillbridge.test`,
-        password,
-        role: "ADMIN",
-      });
-      expect(adminSignup.status).toBe(400);
-    } finally {
-      emailSend.mockRestore();
-      process.env.AUTH_EMAIL_MODE = "enabled";
-    }
-  });
-
-  it("bypasses verification for existing unverified accounts without changing their records", async () => {
-    process.env.AUTH_EMAIL_MODE = "disabled";
-    const user = await prisma.user.create({
-      data: {
-        name: "Existing unverified user",
-        email: `${emailPrefix}-existing-unverified@skillbridge.test`,
-        passwordHash: await bcrypt.hash(password, 4),
-        role: Role.STUDENT,
-        emailVerifiedAt: null,
-        studentProfile: { create: {} },
-      },
-    });
-    userIds.push(user.id);
-
-    const login = await request(app).post("/api/auth/login").send({ email: user.email, password });
-    expect(login.status).toBe(200);
-    expect((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).emailVerifiedAt).toBeNull();
-
-    const verify = await request(app).post("/api/auth/verify-email").send({ token: "v".repeat(48) });
-    expect(verify.body.message).toMatch(/email verification is temporarily disabled/i);
-    expect((await prisma.user.findUniqueOrThrow({ where: { id: user.id } })).emailVerifiedAt).toBeNull();
-
-    const resend = await request(app).post("/api/auth/email-verification/resend").send({ email: user.email });
-    expect(resend.status).toBe(202);
-    expect(await prisma.accountToken.count({ where: { userId: user.id } })).toBe(0);
   });
 
   it("authenticates case-insensitive email and rejects bad, expired, malformed, and revoked sessions", async () => {
@@ -426,65 +337,4 @@ describe("production-critical API workflows", () => {
     expect((await request(app).get("/api/admin/audit-logs").set(auth(student.token))).status).toBe(403);
   });
 
-  it("resets passwords with one-time hashed tokens and revokes existing sessions", async () => {
-    const email = `${emailPrefix}-reset@skillbridge.test`;
-    const user = await prisma.user.create({
-      data: { name: "Reset target", email, passwordHash: await bcrypt.hash(password, 4), role: Role.STUDENT, studentProfile: { create: {} } },
-    });
-    userIds.push(user.id);
-    const login = await request(app).post("/api/auth/login").send({ email, password });
-    expect(login.status).toBe(200);
-    const oldSession = sessionToken(login);
-
-    expect((await request(app).post("/api/auth/password-reset/request").send({ email: `${emailPrefix}-missing@skillbridge.test` })).status).toBe(202);
-    const requestReset = await request(app).post("/api/auth/password-reset/request").send({ email });
-    expect(requestReset.status).toBe(202);
-    const resetEmail = latestEmailFor(email);
-    expect(resetEmail).toBeDefined();
-    const resetToken = emailActionToken(resetEmail!.text);
-    const storedToken = await prisma.accountToken.findFirstOrThrow({ where: { userId: user.id, type: "PASSWORD_RESET" } });
-    expect(storedToken.tokenHash).not.toBe(resetToken);
-    await prisma.accountToken.update({ where: { id: storedToken.id }, data: { expiresAt: new Date(Date.now() - 1_000) } });
-    expect((await request(app).post("/api/auth/password-reset/confirm").send({ token: resetToken, password: "A-new-strong-password-123!" })).status).toBe(400);
-
-    await request(app).post("/api/auth/password-reset/request").send({ email });
-    const activeResetEmail = latestEmailFor(email);
-    expect(activeResetEmail).toBeDefined();
-    const activeResetToken = emailActionToken(activeResetEmail!.text);
-    const activeTokenRecord = await prisma.accountToken.findFirstOrThrow({
-      where: { userId: user.id, type: "PASSWORD_RESET", consumedAt: null },
-    });
-    expect(activeTokenRecord.tokenHash).not.toBe(activeResetToken);
-
-    const changed = await request(app).post("/api/auth/password-reset/confirm").send({ token: activeResetToken, password: "A-new-strong-password-123!" });
-    expect(changed.status).toBe(200);
-    expect((await request(app).post("/api/auth/password-reset/confirm").send({ token: activeResetToken, password: "A-new-strong-password-123!" })).status).toBe(400);
-    expect((await request(app).get("/api/auth/me").set(auth(oldSession))).status).toBe(401);
-    expect((await request(app).post("/api/auth/login").send({ email, password })).status).toBe(401);
-    expect((await request(app).post("/api/auth/login").send({ email, password: "A-new-strong-password-123!" })).status).toBe(200);
-  });
-
-  it("returns an account-independent unavailable response for password resets when email is disabled", async () => {
-    process.env.AUTH_EMAIL_MODE = "disabled";
-    const user = await createUser("Disabled reset target", Role.STUDENT);
-    const emailSend = vi.spyOn(emailProvider, "send");
-    const before = await prisma.accountToken.count({ where: { userId: user.id, type: "PASSWORD_RESET" } });
-
-    try {
-      const knownAccount = await request(app).post("/api/auth/password-reset/request").send({ email: user.email });
-      const unknownAccount = await request(app).post("/api/auth/password-reset/request").send({ email: `${emailPrefix}-unknown@skillbridge.test` });
-
-      expect(knownAccount.status).toBe(202);
-      expect(unknownAccount.status).toBe(202);
-      expect(knownAccount.body).toEqual({ message: "Password reset by email is temporarily unavailable." });
-      expect(unknownAccount.body).toEqual(knownAccount.body);
-      expect(knownAccount.body).not.toHaveProperty("token");
-      expect(knownAccount.body).not.toHaveProperty("password");
-      expect(await prisma.accountToken.count({ where: { userId: user.id, type: "PASSWORD_RESET" } })).toBe(before);
-      expect(emailSend).not.toHaveBeenCalled();
-    } finally {
-      emailSend.mockRestore();
-      process.env.AUTH_EMAIL_MODE = "enabled";
-    }
-  });
 });
