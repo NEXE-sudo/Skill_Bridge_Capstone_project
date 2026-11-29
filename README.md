@@ -1,6 +1,6 @@
 # SkillBridge
 
-SkillBridge is a full-stack career portal for students, recruiters, and administrators. It provides job discovery, saved opportunities, application tracking, listing management, applicant review, and moderated administration.
+SkillBridge is a full-stack career portal for students, recruiters, and administrators. It provides job discovery, saved opportunities, application tracking, listing management, applicant review, and moderated administration
 
 ## Stack
 
@@ -51,14 +51,14 @@ The synthetic seed is disabled in production and refuses to run if the database 
 
 Local seed credentials:
 
-| Role | Email | Password |
-|---|---|---|
-| Student | student1@skillbridge.local | Student123! |
-| Student | student2@skillbridge.local | Student123! |
-| Student | student3@skillbridge.local | Student123! |
-| Recruiter | recruiter1@skillbridge.local | Recruiter123! |
-| Recruiter | recruiter2@skillbridge.local | Recruiter123! |
-| Admin | value of `ADMIN_SEED_EMAIL` | value of `ADMIN_SEED_PASSWORD` |
+| Role      | Email                        | Password                       |
+| --------- | ---------------------------- | ------------------------------ |
+| Student   | student1@skillbridge.local   | Student123!                    |
+| Student   | student2@skillbridge.local   | Student123!                    |
+| Student   | student3@skillbridge.local   | Student123!                    |
+| Recruiter | recruiter1@skillbridge.local | Recruiter123!                  |
+| Recruiter | recruiter2@skillbridge.local | Recruiter123!                  |
+| Admin     | value of `ADMIN_SEED_EMAIL`  | value of `ADMIN_SEED_PASSWORD` |
 
 These are synthetic development accounts. Never deploy the seed credentials or expose seeded data publicly.
 
