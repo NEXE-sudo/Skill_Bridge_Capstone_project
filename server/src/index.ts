@@ -1,8 +1,8 @@
 import dotenv from "dotenv";
-import express, { NextFunction, Request, Response } from "express";
+import express, { NextFunction, Request, RequestHandler, Response } from "express";
 import cors from "cors";
 import cookieParser from "cookie-parser";
-import * as helmetModule from "helmet";
+import type { HelmetOptions } from "helmet";
 import { rateLimit } from "express-rate-limit";
 import { RedisStore } from "rate-limit-redis";
 import { createClient } from "redis";
@@ -11,6 +11,7 @@ import jwt from "jsonwebtoken";
 import multer from "multer";
 import path from "node:path";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { PrismaPg } from "@prisma/adapter-pg";
@@ -20,6 +21,8 @@ import { createResumeStorage } from "./resumeStorage.js";
 import { emailProvider } from "./email.js";
 
 const app = express();
+const require = createRequire(import.meta.url);
+const helmet: (options?: HelmetOptions) => RequestHandler = require("helmet");
 const envFile = [path.resolve(process.cwd(), ".env"), path.resolve(process.cwd(), "../.env")].find((candidate) => fs.existsSync(candidate));
 if (envFile) dotenv.config({ path: envFile });
 const databaseUrl = process.env.DATABASE_URL;
@@ -48,7 +51,7 @@ else if (trustProxySetting !== "false") {
   if (!trustedHops.success) throw new Error("TRUST_PROXY must be false, true, or a non-negative trusted-hop count");
   app.set("trust proxy", trustedHops.data);
 }
-app.use(helmetModule.default({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
+app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
 const clientOrigins = process.env.CLIENT_ORIGIN?.split(",").map((origin) => origin.trim()).filter(Boolean);
 app.use(cors({ origin: clientOrigins?.length ? clientOrigins : ["http://localhost:5173"], credentials: true }));
 app.use(cookieParser());
