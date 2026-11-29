@@ -5,7 +5,7 @@ import jwt from "jsonwebtoken";
 import { randomUUID } from "node:crypto";
 import { JobStatus, JobType, PrismaClient, Role, WorkArrangement, ExperienceLevel } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
-import { app, connectRateLimitStore, disconnectRateLimitStore } from "./index.js";
+import { app, connectRateLimitStore, disconnectRateLimitStore } from "./index.mjs";
 import { LocalResumeStorage } from "./resumeStorage.js";
 import { parseTrustProxySetting } from "./trustProxy.js";
 
