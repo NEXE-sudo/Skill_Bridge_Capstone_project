@@ -5,9 +5,9 @@ import jwt from "jsonwebtoken";
 import { randomUUID } from "node:crypto";
 import { JobStatus, JobType, PrismaClient, Role, WorkArrangement, ExperienceLevel } from "@prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
-import { app, connectRateLimitStore, disconnectRateLimitStore } from "./index.mjs";
-import { LocalResumeStorage } from "./resumeStorage.js";
-import { parseTrustProxySetting } from "./trustProxy.js";
+import { app, connectRateLimitStore, disconnectRateLimitStore } from "./index";
+import { LocalResumeStorage } from "./resumeStorage";
+import { parseTrustProxySetting } from "./trustProxy";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error("DATABASE_URL must be configured for integration tests");

@@ -1,5 +1,5 @@
-import { defineConfig } from "vitest/config";
+const { defineConfig } = require("vitest/config");
 
-export default defineConfig({
+module.exports = defineConfig({
   test: { include: ["src/**/*.test.ts"], testTimeout: 20_000, hookTimeout: 30_000 },
 });

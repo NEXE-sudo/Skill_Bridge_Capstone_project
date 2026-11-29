@@ -2,8 +2,8 @@ import express from "express";
 import { rateLimit } from "express-rate-limit";
 import request from "supertest";
 import { describe, expect, it } from "vitest";
-import { requestIpRateLimitKey } from "./rateLimitKey.js";
-import { parseTrustProxySetting } from "./trustProxy.js";
+import { requestIpRateLimitKey } from "./rateLimitKey";
+import { parseTrustProxySetting } from "./trustProxy";
 
 const app = express();
 app.set("trust proxy", parseTrustProxySetting("2"));

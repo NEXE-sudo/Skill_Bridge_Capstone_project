@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseTrustProxySetting } from "./trustProxy.js";
+import { parseTrustProxySetting } from "./trustProxy";
 
 describe("TRUST_PROXY configuration", () => {
   it("defaults to disabled and maps true to one trusted hop", () => {

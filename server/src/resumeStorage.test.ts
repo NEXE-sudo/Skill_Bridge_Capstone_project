@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createResumeStorage, LocalResumeStorage, S3ResumeStorage } from "./resumeStorage.js";
+import { createResumeStorage, LocalResumeStorage, S3ResumeStorage } from "./resumeStorage";
 
 const mockAwsCredentialsProvider = vi.hoisted(() => vi.fn());
 vi.mock("@vercel/oidc-aws-credentials-provider", () => ({

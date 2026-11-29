@@ -1,8 +1,8 @@
 import dotenv from "dotenv";
-import express, { NextFunction, Request, RequestHandler, Response } from "express";
+import express, { NextFunction, Request, Response } from "express";
 import cors from "cors";
 import cookieParser from "cookie-parser";
-import type { HelmetOptions } from "helmet";
+import helmet from "helmet";
 import { rateLimit } from "express-rate-limit";
 import { RedisStore } from "rate-limit-redis";
 import { createClient } from "redis";
@@ -11,19 +11,15 @@ import jwt from "jsonwebtoken";
 import multer from "multer";
 import path from "node:path";
 import fs from "node:fs";
-import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { randomBytes, randomUUID } from "node:crypto";
 import { Prisma, PrismaClient, Role, JobStatus, ApplicationStatus } from "@prisma/client";
-import { createResumeStorage } from "./resumeStorage.js";
-import { requestIpRateLimitKey } from "./rateLimitKey.js";
-import { parseTrustProxySetting } from "./trustProxy.js";
+import { createResumeStorage } from "./resumeStorage";
+import { requestIpRateLimitKey } from "./rateLimitKey";
+import { parseTrustProxySetting } from "./trustProxy";
 
 const app = express();
-const require = createRequire(import.meta.url);
-const helmet: (options?: HelmetOptions) => RequestHandler = require("helmet");
 const envFile = [path.resolve(process.cwd(), ".env"), path.resolve(process.cwd(), "../.env")].find((candidate) => fs.existsSync(candidate));
 if (envFile) dotenv.config({ path: envFile });
 app.set("trust proxy", parseTrustProxySetting(process.env.TRUST_PROXY));
@@ -36,15 +32,21 @@ if (process.env.NODE_ENV === "production" && !redisUrl) throw new Error("REDIS_U
 const redisClient = redisUrl ? createClient({ url: redisUrl }) : null;
 redisClient?.on("error", (error) => console.error("Redis client error", error));
 const rateLimitPrefix = process.env.NODE_ENV === "test" ? `test:${process.pid}:` : "";
-export async function connectRateLimitStore() {
-  if (redisClient && !redisClient.isReady) await redisClient.connect();
+let connecting: Promise<void> | null = null;
+export function connectRateLimitStore(): Promise<void> {
+  if (!redisClient || redisClient.isReady) return Promise.resolve();
+  if (!connecting) {
+    connecting = redisClient.connect().then(() => undefined).catch((error: unknown) => {
+      connecting = null;
+      throw error;
+    });
+  }
+  return connecting;
 }
 
 export async function disconnectRateLimitStore() {
   if (redisClient?.isOpen) await redisClient.quit();
 }
-
-await connectRateLimitStore();
 
 app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
 const clientOrigins = process.env.CLIENT_ORIGIN?.split(",").map((origin) => origin.trim()).filter(Boolean);
@@ -52,6 +54,7 @@ app.use(cors({ origin: clientOrigins?.length ? clientOrigins : ["http://localhos
 app.use(cookieParser());
 app.use(express.json({ limit: "1mb" }));
 app.use(express.urlencoded({ extended: false, limit: "1mb" }));
+app.use((_req, _res, next) => connectRateLimitStore().then(() => next(), next));
 
 function createRateLimiter(prefix: string, limit: number) {
   const middleware = rateLimit({
@@ -838,7 +841,7 @@ app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
 export { app, prisma };
 export default app;
 
-const isMainModule = process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const isMainModule = require.main === module;
 if (isMainModule && process.env.NODE_ENV !== "test") {
   const port = Number(process.env.PORT) || 4000;
   const start = async () => {
