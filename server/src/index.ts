@@ -2,7 +2,7 @@ import dotenv from "dotenv";
 import express, { NextFunction, Request, Response } from "express";
 import cors from "cors";
 import cookieParser from "cookie-parser";
-import { default as helmet } from "helmet";
+import * as helmetModule from "helmet";
 import { rateLimit } from "express-rate-limit";
 import { RedisStore } from "rate-limit-redis";
 import { createClient } from "redis";
@@ -48,7 +48,7 @@ else if (trustProxySetting !== "false") {
   if (!trustedHops.success) throw new Error("TRUST_PROXY must be false, true, or a non-negative trusted-hop count");
   app.set("trust proxy", trustedHops.data);
 }
-app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
+app.use(helmetModule.default({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
 const clientOrigins = process.env.CLIENT_ORIGIN?.split(",").map((origin) => origin.trim()).filter(Boolean);
 app.use(cors({ origin: clientOrigins?.length ? clientOrigins : ["http://localhost:5173"], credentials: true }));
 app.use(cookieParser());
