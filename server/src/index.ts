@@ -18,12 +18,15 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { randomBytes, randomUUID } from "node:crypto";
 import { Prisma, PrismaClient, Role, JobStatus, ApplicationStatus } from "@prisma/client";
 import { createResumeStorage } from "./resumeStorage.js";
+import { requestIpRateLimitKey } from "./rateLimitKey.js";
+import { parseTrustProxySetting } from "./trustProxy.js";
 
 const app = express();
 const require = createRequire(import.meta.url);
 const helmet: (options?: HelmetOptions) => RequestHandler = require("helmet");
 const envFile = [path.resolve(process.cwd(), ".env"), path.resolve(process.cwd(), "../.env")].find((candidate) => fs.existsSync(candidate));
 if (envFile) dotenv.config({ path: envFile });
+app.set("trust proxy", parseTrustProxySetting(process.env.TRUST_PROXY));
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error("DATABASE_URL must be configured");
 const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: databaseUrl }) });
@@ -43,13 +46,6 @@ export async function disconnectRateLimitStore() {
 
 await connectRateLimitStore();
 
-const trustProxySetting = process.env.TRUST_PROXY ?? "false";
-if (trustProxySetting === "true") app.set("trust proxy", 1);
-else if (trustProxySetting !== "false") {
-  const trustedHops = z.coerce.number().int().min(0).safeParse(trustProxySetting);
-  if (!trustedHops.success) throw new Error("TRUST_PROXY must be false, true, or a non-negative trusted-hop count");
-  app.set("trust proxy", trustedHops.data);
-}
 app.use(helmet({ crossOriginResourcePolicy: { policy: "cross-origin" } }));
 const clientOrigins = process.env.CLIENT_ORIGIN?.split(",").map((origin) => origin.trim()).filter(Boolean);
 app.use(cors({ origin: clientOrigins?.length ? clientOrigins : ["http://localhost:5173"], credentials: true }));
@@ -61,6 +57,7 @@ function createRateLimiter(prefix: string, limit: number) {
   const middleware = rateLimit({
     windowMs: 15 * 60 * 1000,
     limit,
+    keyGenerator: requestIpRateLimitKey,
     standardHeaders: "draft-7",
     legacyHeaders: false,
     ...(redisClient ? {

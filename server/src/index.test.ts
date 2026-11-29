@@ -7,6 +7,7 @@ import { JobStatus, JobType, PrismaClient, Role, WorkArrangement, ExperienceLeve
 import { PrismaPg } from "@prisma/adapter-pg";
 import { app, connectRateLimitStore, disconnectRateLimitStore } from "./index.js";
 import { LocalResumeStorage } from "./resumeStorage.js";
+import { parseTrustProxySetting } from "./trustProxy.js";
 
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error("DATABASE_URL must be configured for integration tests");
@@ -58,6 +59,14 @@ function sessionToken(response: { headers: Record<string, string | string[] | un
   const cookie = cookies.find((value) => value.startsWith("skillbridge_session="));
   if (!cookie) throw new Error("Login response did not set a session cookie");
   return cookie.slice("skillbridge_session=".length).split(";")[0];
+}
+
+function rateLimitRemaining(response: { headers: Record<string, string | string[] | undefined> }) {
+  const header = response.headers["ratelimit"];
+  if (typeof header !== "string") throw new Error("RateLimit header is missing");
+  const match = /\bremaining=(\d+)/.exec(header);
+  if (!match) throw new Error(`RateLimit header has no remaining count: ${header}`);
+  return Number(match[1]);
 }
 
 async function createJob(token: string, title: string, status = JobStatus.PUBLISHED) {
@@ -166,6 +175,35 @@ describe("production-critical API workflows", () => {
     expect(allowed.headers["x-content-type-options"]).toBe("nosniff");
     const denied = await request(app).get("/api/health").set("Origin", "https://untrusted.invalid");
     expect(denied.headers["access-control-allow-origin"]).toBeUndefined();
+  });
+
+  it("uses trusted client IPs for separate IPv4 and IPv6 rate-limit buckets", async () => {
+    const previousTrustProxy = app.get("trust proxy");
+    app.set("trust proxy", parseTrustProxySetting("2"));
+    const forwardedRequest = (clientIp: string) => request(app)
+      .get("/api/health")
+      .set("X-Forwarded-For", `${clientIp}, 10.0.0.1`)
+      .set("Forwarded", "for=203.0.113.200");
+
+    try {
+      const ipv4First = await forwardedRequest("198.51.100.71");
+      const ipv4Repeat = await forwardedRequest("198.51.100.71");
+      const ipv4Other = await forwardedRequest("198.51.100.72");
+      const ipv6First = await forwardedRequest("2001:db8:abcd:1200::1");
+      const ipv6SameSubnet = await forwardedRequest("2001:db8:abcd:12ff::1");
+      const ipv6OtherSubnet = await forwardedRequest("2001:db8:abcd:1300::1");
+
+      expect([ipv4First.status, ipv4Repeat.status, ipv4Other.status, ipv6First.status, ipv6SameSubnet.status, ipv6OtherSubnet.status]).toEqual([200, 200, 200, 200, 200, 200]);
+      expect(ipv4First.headers["ratelimit-policy"]).toBe("300;w=900");
+      expect(rateLimitRemaining(ipv4First)).toBe(299);
+      expect(rateLimitRemaining(ipv4Repeat)).toBe(298);
+      expect(rateLimitRemaining(ipv4Other)).toBe(299);
+      expect(rateLimitRemaining(ipv6First)).toBe(299);
+      expect(rateLimitRemaining(ipv6SameSubnet)).toBe(298);
+      expect(rateLimitRemaining(ipv6OtherSubnet)).toBe(299);
+    } finally {
+      app.set("trust proxy", previousTrustProxy);
+    }
   });
 
   it("reports readiness only after its configured dependencies are reachable", async () => {
