@@ -1,16 +1,14 @@
-import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { Link, Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Bell, BriefcaseBusiness, Building2, ChevronRight, CircleUserRound, GraduationCap, LayoutDashboard, LogOut, Moon, Search, Sun, UserRound, Users, Bookmark, FileText, Settings, Menu, X } from "lucide-react";
 import { api, authExpiredEvent, clearAuth, type Role, type User } from "./api";
 
-type AuthEmailMode = "enabled" | "disabled";
-const AuthContext = createContext<{ user: User | null; login: (email: string, password: string) => Promise<User>; register: (data: { name: string; email: string; password: string; role: "STUDENT" | "RECRUITER" }) => Promise<{ message: string }>; logout: () => Promise<void>; loading: boolean; emailMode: AuthEmailMode | null }>({ user: null, login: async () => { throw new Error("Unavailable"); }, register: async () => { throw new Error("Unavailable"); }, logout: async () => {}, loading: true, emailMode: null });
+const AuthContext = createContext<{ user: User | null; login: (email: string, password: string) => Promise<User>; register: (data: { name: string; email: string; password: string; role: "STUDENT" | "RECRUITER" }) => Promise<{ message: string }>; logout: () => Promise<void>; loading: boolean }>({ user: null, login: async () => { throw new Error("Unavailable"); }, register: async () => { throw new Error("Unavailable"); }, logout: async () => {}, loading: true });
 
 function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
-  const [emailMode, setEmailMode] = useState<AuthEmailMode | null>(null);
   const queryClient = useQueryClient();
   useEffect(() => {
     const handleExpired = () => setUser(null);
@@ -19,11 +17,6 @@ function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
   useEffect(() => {
     api<User & { accountStatus: string }>("/api/auth/me").then(setUser).catch(() => setUser(null)).finally(() => setLoading(false));
-  }, []);
-  useEffect(() => {
-    api<{ emailMode: AuthEmailMode }>("/api/auth/config")
-      .then(({ emailMode: mode }) => setEmailMode(mode))
-      .catch(() => setEmailMode("enabled"));
   }, []);
   async function login(email: string, password: string) {
     const data = await api<{ user: User }>("/api/auth/login", { method: "POST", body: JSON.stringify({ email, password }) });
@@ -41,7 +34,7 @@ function AuthProvider({ children }: { children: ReactNode }) {
       setUser(null);
     }
   }
-  return <AuthContext.Provider value={{ user, login, register, logout, loading, emailMode }}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={{ user, login, register, logout, loading }}>{children}</AuthContext.Provider>;
 }
 const useAuth = () => useContext(AuthContext);
 
@@ -120,7 +113,7 @@ function QueryError({ error, retry }: { error: unknown; retry: () => unknown }) 
 }
 
 function AuthPage({ mode }: { mode: "login"|"register" }) {
-  const { login, register, emailMode } = useAuth(); const navigate = useNavigate();
+  const { login, register } = useAuth(); const navigate = useNavigate();
   const [error, setError] = useState(""); const [notice, setNotice] = useState(""); const [loading, setLoading] = useState(false);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setLoading(true); setError(""); setNotice("");
@@ -135,76 +128,7 @@ function AuthPage({ mode }: { mode: "login"|"register" }) {
       }
     } catch (e) { setError(e instanceof Error ? e.message : "Unable to continue"); } finally { setLoading(false); }
   }
-  return <main className="auth-page"><Link className="brand auth-brand" to="/"><span className="brand-mark"><GraduationCap size={22}/></span>SkillBridge</Link><section className="auth-card"><span className="eyebrow">{mode === "login" ? "Welcome back" : "Join SkillBridge"}</span><h1>{mode === "login" ? "Sign in to your workspace" : "Create your account"}</h1>{error && <div className="alert error" role="alert">{error}</div>}{notice && <div className="alert success" role="status">{notice}</div>}{emailMode === "disabled" && <div className="alert" role="note">{mode === "register" ? "Email verification is temporarily disabled. You can sign in after creating your account." : "Email verification is temporarily disabled; you can sign in without verifying your email address."}</div>}<form onSubmit={submit}>{mode === "register" && <label>Full name<input name="name" required minLength={2}/></label>}<label>Email address<input name="email" type="email" required/></label><label>Password<input name="password" type="password" required minLength={8}/></label>{mode === "register" && <label>I am a<select name="role"><option value="STUDENT">Student</option><option value="RECRUITER">Recruiter</option></select></label>}<button className="button primary full" disabled={loading}>{loading ? "Please wait…" : mode === "login" ? "Sign in" : "Create account"}</button></form>{mode === "login" && <p><Link to="/forgot-password">Forgot your password?</Link></p>}<p className="auth-switch">{mode === "login" ? "New to SkillBridge?" : "Already have an account?"} <Link to={mode === "login" ? "/register" : "/login"}>{mode === "login" ? "Create account" : "Sign in"}</Link></p></section></main>;
-}
-
-function ForgotPasswordPage() {
-  const { emailMode } = useAuth();
-  const [notice, setNotice] = useState("");
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setError(""); setNotice(""); setLoading(true);
-    const form = new FormData(event.currentTarget);
-    try {
-      const result = await api<{ message: string }>("/api/auth/password-reset/request", { method: "POST", body: JSON.stringify({ email: form.get("email") }) });
-      setNotice(result.message);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Unable to request a reset"); }
-    finally { setLoading(false); }
-  }
-  return <main className="auth-page"><Link className="brand auth-brand" to="/"><span className="brand-mark"><GraduationCap size={22}/></span>SkillBridge</Link><section className="auth-card"><span className="eyebrow">Account recovery</span><h1>Reset your password</h1>{error && <div className="alert error" role="alert">{error}</div>}{notice && <div className="alert success" role="status">{notice}</div>}{emailMode === "disabled" ? <div className="alert" role="status">Password reset by email is temporarily unavailable.</div> : emailMode === null ? <div className="alert" role="status">Loading account settings…</div> : <form onSubmit={submit}><label>Email address<input name="email" type="email" required/></label><button className="button primary full" disabled={loading}>{loading ? "Please wait…" : "Send reset link"}</button></form>}<p className="auth-switch"><Link to="/login">Back to sign in</Link></p></section></main>;
-}
-
-function VerifyEmailPage() {
-  const { emailMode } = useAuth();
-  const [searchParams] = useSearchParams();
-  const navigate = useNavigate();
-  const tokenRef = useRef(searchParams.get("token"));
-  const started = useRef(false);
-  const [status, setStatus] = useState("Loading account settings…");
-  const [error, setError] = useState("");
-  useEffect(() => {
-    if (started.current || emailMode === null) return;
-    started.current = true;
-    const token = tokenRef.current;
-    navigate("/verify-email", { replace: true });
-    if (emailMode === "disabled") {
-      setStatus("Email verification is temporarily disabled. You can sign in.");
-      return;
-    }
-    setStatus("Verifying your email…");
-    if (!token) { setStatus(""); setError("This verification link is invalid or expired."); return; }
-    api<{ message: string }>("/api/auth/verify-email", { method: "POST", body: JSON.stringify({ token }) })
-      .then((result) => setStatus(result.message))
-      .catch((reason: unknown) => { setStatus(""); setError(reason instanceof Error ? reason.message : "Unable to verify your email"); });
-  }, [emailMode, navigate]);
-  return <main className="auth-page"><Link className="brand auth-brand" to="/"><span className="brand-mark"><GraduationCap size={22}/></span>SkillBridge</Link><section className="auth-card"><span className="eyebrow">Email verification</span><h1>Verify your address</h1>{status && <div className={status.startsWith("Email verified.") ? "alert success" : "alert"} role="status">{status}</div>}{error && <div className="alert error" role="alert">{error}</div>}<Link className="button primary full" to="/login">Continue to sign in</Link></section></main>;
-}
-
-function ResetPasswordPage() {
-  const { emailMode } = useAuth();
-  const [searchParams] = useSearchParams();
-  const navigate = useNavigate();
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [notice, setNotice] = useState("");
-  const token = searchParams.get("token");
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault(); setError(""); setNotice("");
-    const form = new FormData(event.currentTarget);
-    const password = String(form.get("password"));
-    if (password !== form.get("confirmPassword")) { setError("Passwords do not match."); return; }
-    if (!token) { setError("This reset link is invalid or expired."); return; }
-    navigate("/reset-password", { replace: true });
-    setLoading(true);
-    try {
-      const result = await api<{ message: string }>("/api/auth/password-reset/confirm", { method: "POST", body: JSON.stringify({ token, password }) });
-      setNotice(result.message);
-      window.setTimeout(() => navigate("/login"), 1200);
-    } catch (reason) { setError(reason instanceof Error ? reason.message : "Unable to update your password"); }
-    finally { setLoading(false); }
-  }
-  return <main className="auth-page"><Link className="brand auth-brand" to="/"><span className="brand-mark"><GraduationCap size={22}/></span>SkillBridge</Link><section className="auth-card"><span className="eyebrow">Account recovery</span><h1>Choose a new password</h1>{emailMode === "disabled" && <div className="alert" role="note">Email reset requests are temporarily unavailable. Any previously issued valid reset link can still be used until it expires.</div>}{error && <div className="alert error" role="alert">{error}</div>}{notice && <div className="alert success" role="status">{notice}</div>}<form onSubmit={submit}><label>New password<input name="password" type="password" required minLength={8}/></label><label>Confirm password<input name="confirmPassword" type="password" required minLength={8}/></label><button className="button primary full" disabled={loading}>{loading ? "Please wait…" : "Update password"}</button></form></section></main>;
+  return <main className="auth-page"><Link className="brand auth-brand" to="/"><span className="brand-mark"><GraduationCap size={22}/></span>SkillBridge</Link><section className="auth-card"><span className="eyebrow">{mode === "login" ? "Welcome back" : "Join SkillBridge"}</span><h1>{mode === "login" ? "Sign in to your workspace" : "Create your account"}</h1>{error && <div className="alert error" role="alert">{error}</div>}{notice && <div className="alert success" role="status">{notice}</div>}<form onSubmit={submit}>{mode === "register" && <label>Full name<input name="name" required minLength={2}/></label>}<label>Email address<input name="email" type="email" required/></label><label>Password<input name="password" type="password" required minLength={8}/></label>{mode === "register" && <label>I am a<select name="role"><option value="STUDENT">Student</option><option value="RECRUITER">Recruiter</option></select></label>}<button className="button primary full" disabled={loading}>{loading ? "Please wait…" : mode === "login" ? "Sign in" : "Create account"}</button></form><p className="auth-switch">{mode === "login" ? "New to SkillBridge?" : "Already have an account?"} <Link to={mode === "login" ? "/register" : "/login"}>{mode === "login" ? "Create account" : "Sign in"}</Link></p></section></main>;
 }
 
 function JobsPage() {
@@ -426,9 +350,6 @@ export default function App() {
     <Route path="/jobs/:id" element={<JobDetail/>}/>
     <Route path="/login" element={<AuthPage mode="login"/>}/>
     <Route path="/register" element={<AuthPage mode="register"/>}/>
-    <Route path="/forgot-password" element={<ForgotPasswordPage/>}/>
-    <Route path="/verify-email" element={<VerifyEmailPage/>}/>
-    <Route path="/reset-password" element={<ResetPasswordPage/>}/>
     <Route path="/student/dashboard" element={<Protected role="STUDENT"><StudentDashboard/></Protected>}/>
     <Route path="/student/profile" element={<Protected role="STUDENT"><ProfilePage/></Protected>}/>
     <Route path="/student/resume" element={<Protected role="STUDENT"><ResumePage/></Protected>}/>

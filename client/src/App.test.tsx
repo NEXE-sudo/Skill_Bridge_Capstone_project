@@ -70,33 +70,12 @@ describe("application workflows", () => {
     await waitFor(() => expect(screen.getByRole("heading", { name: "Sign in to your workspace" })).toBeInTheDocument());
   });
 
-  it("keeps new accounts signed out until email verification", async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      if (String(input) === "/api/auth/config") return jsonResponse({ emailMode: "enabled" });
-      if (String(input) === "/api/auth/register") return jsonResponse({ message: "Account created. Check your email to verify your address before signing in." }, 201);
-      throw new Error(`Unexpected request: ${String(input)}`);
-    });
-    vi.stubGlobal("fetch", fetchMock);
-    const user = userEvent.setup();
-    renderApp("/register");
-
-    await user.type(screen.getByLabelText("Full name"), "Ava Student");
-    await user.type(screen.getByLabelText("Email address"), "ava@example.test");
-    await user.type(screen.getByLabelText("Password"), "password123");
-    await user.click(screen.getByRole("button", { name: "Create account" }));
-
-    expect(await screen.findByRole("status")).toHaveTextContent(/verify your address/i);
-    expect(localStorage.getItem("skillbridge_token")).toBeNull();
-    expect(fetchMock).toHaveBeenCalledWith("/api/auth/register", expect.objectContaining({ credentials: "include" }));
-  });
-
-  it("registers and allows immediate login without email verification in disabled mode", async () => {
+  it("registers and allows immediate login", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const path = String(input);
-      if (path === "/api/auth/config") return jsonResponse({ emailMode: "disabled" });
       if (path === "/api/auth/me") return jsonResponse({ error: { message: "Sign in required" } }, 401);
       if (path === "/api/auth/register") {
-        return jsonResponse({ message: "Account created. Email verification is temporarily disabled; you can now sign in." }, 201);
+        return jsonResponse({ message: "Account created. You can now sign in." }, 201);
       }
       if (path === "/api/auth/login") {
         return jsonResponse({ user: { id: "student-1", name: "Ava Student", email: "ava@example.test", role: "STUDENT" } });
@@ -110,42 +89,18 @@ describe("application workflows", () => {
     const user = userEvent.setup();
     renderApp("/register");
 
-    expect(await screen.findByRole("note")).toHaveTextContent(/email verification is temporarily disabled/i);
     await user.type(screen.getByLabelText("Full name"), "Ava Student");
     await user.type(screen.getByLabelText("Email address"), "ava@example.test");
     await user.type(screen.getByLabelText("Password"), "password123");
     await user.click(screen.getByRole("button", { name: "Create account" }));
-    expect(await screen.findByRole("status")).toHaveTextContent(/temporarily disabled.*sign in/i);
+    expect(await screen.findByRole("status")).toHaveTextContent(/account created.*sign in/i);
     expect(screen.queryByText(/check your email/i)).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("link", { name: "Sign in" }));
-    expect(screen.getByRole("note")).toHaveTextContent(/sign in without verifying/i);
+    expect(screen.queryByText(/forgot your password/i)).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Sign in" }));
     expect(fetchMock).toHaveBeenCalledWith("/api/auth/login", expect.objectContaining({ method: "POST" }));
     expect(await screen.findByText("Welcome back, Ava")).toBeInTheDocument();
-  });
-
-  it("shows disabled verification and reset guidance without sending email", async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
-      const path = String(input);
-      if (path === "/api/auth/config") return jsonResponse({ emailMode: "disabled" });
-      if (path === "/api/auth/me") return jsonResponse({ error: { message: "Sign in required" } }, 401);
-      throw new Error(`Unexpected request: ${path}`);
-    });
-    vi.stubGlobal("fetch", fetchMock);
-    renderApp("/verify-email?token=verification-token");
-
-    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent(/email verification is temporarily disabled/i));
-    expect(fetchMock).not.toHaveBeenCalledWith("/api/auth/verify-email", expect.anything());
-
-    cleanup();
-    renderApp("/forgot-password");
-    expect(await screen.findByRole("status")).toHaveTextContent(/password reset by email is temporarily unavailable/i);
-    expect(screen.queryByRole("button", { name: "Send reset link" })).not.toBeInTheDocument();
-
-    cleanup();
-    renderApp("/reset-password?token=previous-token");
-    expect(await screen.findByRole("note")).toHaveTextContent(/previously issued valid reset link/i);
   });
 
   it("clears an expired browser session and redirects to sign in", async () => {

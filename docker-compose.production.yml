@@ -57,19 +57,15 @@ services:
       JWT_SECRET: ${JWT_SECRET:?Set a random JWT_SECRET of at least 32 characters}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-7d}
       CLIENT_ORIGIN: ${CLIENT_ORIGIN:?Set the browser application origin}
-      PUBLIC_APP_URL: ${PUBLIC_APP_URL:?Set the public browser application origin}
       TRUST_PROXY: ${TRUST_PROXY:-2}
       AUTH_COOKIE_SECURE: "true"
       AUTH_COOKIE_SAME_SITE: ${AUTH_COOKIE_SAME_SITE:-lax}
-      AUTH_EMAIL_MODE: ${AUTH_EMAIL_MODE:-enabled}
       RESUME_STORAGE_PROVIDER: s3
       RESUME_S3_BUCKET: ${RESUME_S3_BUCKET:?Set a private S3-compatible resume bucket}
       RESUME_S3_REGION: ${RESUME_S3_REGION:?Set the S3-compatible bucket region}
       RESUME_S3_ENDPOINT: ${RESUME_S3_ENDPOINT:-}
       RESUME_S3_FORCE_PATH_STYLE: ${RESUME_S3_FORCE_PATH_STYLE:-false}
       RESUME_S3_KMS_KEY_ID: ${RESUME_S3_KMS_KEY_ID:-}
-      SMTP_URL: ${SMTP_URL:-}
-      EMAIL_FROM: ${EMAIL_FROM:-}
     depends_on:
       postgres:
         condition: service_healthy
