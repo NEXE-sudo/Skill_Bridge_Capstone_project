@@ -8,14 +8,14 @@ Registration permits only `STUDENT` and `RECRUITER`. Email verification and pass
 
 ## Configuration requirements
 
-Use an externally managed random `JWT_SECRET` of at least 32 characters, a production `DATABASE_URL`, exact browser `CLIENT_ORIGIN`, production Redis, SMTP credentials, and S3-compatible storage credentials/IAM. Production requires Redis and S3 storage; local filesystem storage is rejected in production. S3-compatible endpoints must use HTTPS. Configure the bucket for blocked public access and grant the API only required object and encryption-key actions.
+Use an externally managed random `JWT_SECRET` of at least 32 characters, a production `DATABASE_URL`, exact browser `CLIENT_ORIGIN`, production Redis, SMTP credentials, and private S3 storage with least-privilege IAM. On Vercel, the server uses the Marketplace-provided `S3_BUCKET_NAME`, `AWS_REGION`, and `AWS_ROLE_ARN` with temporary OIDC credentials; do not configure permanent AWS access keys or expose these values to the client. Pin `AWS_REGION` to the bucket's region. Production requires Redis and S3 storage; local filesystem storage is rejected in production. Custom S3-compatible endpoints must use HTTPS in production; do not set a custom endpoint for standard AWS S3. Configure the bucket for blocked public access and grant the API only required object and optional KMS actions.
 
 Set `TRUST_PROXY` to the actual trusted proxy-hop count, not a copied default. The production Compose template assumes two trusted hops (external ingress and Nginx); the ingress must sanitize forwarded headers. Use `AUTH_COOKIE_SAME_SITE=none` only when cross-site cookies are required and HTTPS is enforced. Keep deployment secrets out of source control and use the platform's secret mechanism where available.
 
 ## Known residual risks and unverified controls
 
 - Resume validation is not full PDF parsing, content disarm/reconstruction, or malware scanning. Treat uploaded content as untrusted; add a scanning/quarantine process before accepting sensitive production uploads.
-- S3 bucket privacy, IAM policy, KMS configuration, object lifecycle/versioning, and backup/recovery have not been tested against a live provider. A configuration value alone does not establish that objects are private.
+- S3 bucket privacy, Vercel OIDC role trust/IAM policy, KMS configuration, object lifecycle/versioning, and backup/recovery have not been tested against a live provider. Mocked tests do not establish that live uploads, retrieval, and deletion work or that objects are private.
 - SMTP delivery, sender-domain authentication, rate limiting at the email provider, and abuse handling have not been tested against a live provider.
 - No production HTTPS ingress, trusted-forwarded-header chain, or hosted security-header policy was validated.
 - No production penetration test, backup/restore test, monitoring/alerting validation, or incident-response exercise was performed.

@@ -1,4 +1,5 @@
 import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
+import { awsCredentialsProvider } from "@vercel/oidc-aws-credentials-provider";
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -45,18 +46,42 @@ export class S3ResumeStorage implements ResumeStorage {
   private readonly encryption: "AES256" | "aws:kms";
 
   constructor(env: NodeJS.ProcessEnv = process.env) {
-    this.bucket = env.RESUME_S3_BUCKET ?? "";
-    const region = env.RESUME_S3_REGION ?? "";
-    if (!this.bucket || !region) throw new Error("RESUME_S3_BUCKET and RESUME_S3_REGION are required for S3 resume storage");
-    const endpoint = env.RESUME_S3_ENDPOINT;
-    if (endpoint && env.NODE_ENV === "production" && new URL(endpoint).protocol !== "https:") {
-      throw new Error("RESUME_S3_ENDPOINT must use HTTPS in production");
+    const hasMarketplaceConfig = Boolean(env.S3_BUCKET_NAME || env.AWS_ROLE_ARN || env.AWS_RESOURCE_ARN || env.AWS_ACCOUNT_ID);
+    const useVercelOidc = hasMarketplaceConfig || (env.VERCEL === "1" && env.NODE_ENV === "production");
+
+    if (useVercelOidc) {
+      if (!env.S3_BUCKET_NAME || !env.AWS_REGION || !env.AWS_ROLE_ARN) {
+        const missing = [
+          !env.S3_BUCKET_NAME && "S3_BUCKET_NAME",
+          !env.AWS_REGION && "AWS_REGION",
+          !env.AWS_ROLE_ARN && "AWS_ROLE_ARN",
+        ].filter((value): value is string => Boolean(value));
+        throw new Error(`Vercel S3 OIDC configuration is missing ${missing.join(", ")}`);
+      }
+      if (env.RESUME_S3_ENDPOINT) throw new Error("RESUME_S3_ENDPOINT must not be set when using Vercel Amazon S3 OIDC");
+
+      this.bucket = env.S3_BUCKET_NAME;
+      this.client = new S3Client({
+        region: env.AWS_REGION,
+        credentials: awsCredentialsProvider({
+          roleArn: env.AWS_ROLE_ARN,
+          audience: "sts.amazonaws.com",
+        }),
+      });
+    } else {
+      this.bucket = env.RESUME_S3_BUCKET ?? "";
+      const region = env.RESUME_S3_REGION ?? "";
+      if (!this.bucket || !region) throw new Error("RESUME_S3_BUCKET and RESUME_S3_REGION are required for S3-compatible storage");
+      const endpoint = env.RESUME_S3_ENDPOINT;
+      if (endpoint && env.NODE_ENV === "production" && new URL(endpoint).protocol !== "https:") {
+        throw new Error("RESUME_S3_ENDPOINT must use HTTPS in production");
+      }
+      this.client = new S3Client({
+        region,
+        ...(endpoint ? { endpoint } : {}),
+        forcePathStyle: env.RESUME_S3_FORCE_PATH_STYLE === "true",
+      });
     }
-    this.client = new S3Client({
-      region,
-      ...(endpoint ? { endpoint } : {}),
-      forcePathStyle: env.RESUME_S3_FORCE_PATH_STYLE === "true",
-    });
     this.encryption = env.RESUME_S3_KMS_KEY_ID ? "aws:kms" : "AES256";
     this.kmsKeyId = env.RESUME_S3_KMS_KEY_ID;
   }
