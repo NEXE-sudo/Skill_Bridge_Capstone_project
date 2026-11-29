@@ -1,6 +1,7 @@
 {
   "name": "skillbridge",
   "private": true,
+  "type": "module",
   "workspaces": [
     "client",
     "server"
