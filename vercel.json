@@ -11,7 +11,7 @@
     "server": {
       "root": "server",
       "framework": "express",
-      "entrypoint": "src/index.ts",
+      "entrypoint": "dist/index.js",
       "installCommand": "cd .. && npm ci --workspace=@skillbridge/server --include-workspace-root",
       "buildCommand": "npm run build"
     }
