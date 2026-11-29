@@ -94,3 +94,11 @@ The auth cleanup command removes expired session and account-action token record
 5. Verify `/api/ready`, sign-in/verification email, resume upload and authorized retrieval, backups, logs, alerts, and restore procedures in the actual target environment.
 
 The Compose file and images were validated locally; bucket policies, SMTP delivery, TLS ingress, secrets handling, backups, restore, monitoring, and hosted behavior were not. Review [the production-readiness checklist](./docs/PRODUCTION_READINESS.md) before treating this template as deployable.
+
+## Vercel deployment
+
+Set the Vercel project's Root Directory to the repository root. The root `vercel.json` builds both workspaces, serves the Vite output from `client/dist`, routes the Express API through `api/[...path].ts`, and sends browser routes to the SPA entry point.
+
+Configure production environment variables in Vercel: `DATABASE_URL`, `REDIS_URL`, `JWT_SECRET` (at least 32 characters), `CLIENT_ORIGIN` and `PUBLIC_APP_URL` (the deployed site URL), `RESUME_STORAGE_PROVIDER=s3`, `RESUME_S3_BUCKET`, `RESUME_S3_REGION`, and `SMTP_URL` plus `EMAIL_FROM`. Set any S3 endpoint, path-style, and KMS options required by your provider. Use managed services reachable from the Vercel Function. Apply Prisma migrations with `npx prisma migrate deploy` before sending traffic; the build only generates Prisma Client.
+
+Resume uploads are limited to 4 MB to stay within Vercel Function request-size limits.

@@ -11,6 +11,7 @@ import jwt from "jsonwebtoken";
 import multer from "multer";
 import path from "node:path";
 import fs from "node:fs";
+import { fileURLToPath } from "node:url";
 import { z } from "zod";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -453,7 +454,7 @@ async function lockResumeReferences(transaction: Prisma.TransactionClient, userI
 
 const resumeUpload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+  limits: { fileSize: 4 * 1024 * 1024, files: 1 },
   fileFilter: (_req, file, cb) => cb(null, file.mimetype === "application/pdf" && path.extname(file.originalname).toLowerCase() === ".pdf"),
 });
 
@@ -942,7 +943,7 @@ app.get("/api/admin/audit-logs", auth, activeUser, roles(Role.ADMIN), async (req
 // Express identifies error middleware by its four-argument signature.
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
-  if (error instanceof multer.MulterError) return res.status(error.code === "LIMIT_FILE_SIZE" ? 413 : 400).json({ error: { code: "INVALID_FILE", message: error.code === "LIMIT_FILE_SIZE" ? "Resume must be 5 MB or smaller" : error.message } });
+  if (error instanceof multer.MulterError) return res.status(error.code === "LIMIT_FILE_SIZE" ? 413 : 400).json({ error: { code: "INVALID_FILE", message: error.code === "LIMIT_FILE_SIZE" ? "Resume must be 4 MB or smaller" : error.message } });
   if (error instanceof Error && error.message.includes("PDF")) return res.status(400).json({ error: { code: "INVALID_FILE", message: "Only PDF resumes are allowed" } });
   console.error(error);
   res.status(500).json({ error: { code: "INTERNAL_ERROR", message: "An unexpected error occurred" } });
@@ -950,7 +951,8 @@ app.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
 
 export { app, prisma };
 
-if (process.env.NODE_ENV !== "test") {
+const isMainModule = process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMainModule && process.env.NODE_ENV !== "test") {
   const port = Number(process.env.PORT) || 4000;
   const start = async () => {
     await connectRateLimitStore();

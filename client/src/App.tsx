@@ -293,7 +293,8 @@ function ProfilePage() {
 function ResumePage() {
   const { data, refetch, isError, error, isLoading }=useQuery({queryKey:["resume"],queryFn:()=>api<ProfileResponse>("/api/users/me/profile")}); const [notice,setNotice]=useState<{type:"success"|"error";text:string}|null>(null);
   async function upload(event:FormEvent<HTMLFormElement>) {
-    event.preventDefault(); const form=new FormData(event.currentTarget);
+    event.preventDefault(); const form=new FormData(event.currentTarget); const file=form.get("resume");
+    if (file instanceof File && file.size > 4 * 1024 * 1024) { setNotice({type:"error",text:"Resume must be 4 MB or smaller"}); return; }
     try { await api("/api/users/me/resume",{method:"POST",body:form}); setNotice({type:"success",text:"Resume uploaded"}); await refetch(); }
     catch (reason) { setNotice({type:"error",text:reason instanceof Error?reason.message:"Unable to upload resume"}); }
   }
@@ -301,7 +302,7 @@ function ResumePage() {
   const resume=data?.studentProfile;
   if (isLoading) return <DashboardShell title="Resume"><div className="loading-card">Loading resume details…</div></DashboardShell>;
   if (isError) return <DashboardShell title="Resume"><QueryError error={error} retry={refetch}/></DashboardShell>;
-  return <DashboardShell title="Resume"><section className="panel resume-panel"><div className="resume-icon"><FileText/></div><div><h2>{resume?.resumeName ?? "No resume uploaded"}</h2>{resume?.resumeSize && <p>{(resume.resumeSize/1024/1024).toFixed(2)} MB · PDF</p>}<p>Upload a PDF resume up to 5 MB.</p></div>{notice&&<div className={`alert ${notice.type} span-two`} role="status">{notice.text}</div>}<form className="resume-actions" onSubmit={upload}><input name="resume" type="file" accept="application/pdf" required/><button className="button primary">{resume?.resumeName?"Replace resume":"Upload resume"}</button>{resume?.resumeName&&<button type="button" className="button danger" onClick={()=>void remove()}>Remove</button>}</form></section></DashboardShell>;
+  return <DashboardShell title="Resume"><section className="panel resume-panel"><div className="resume-icon"><FileText/></div><div><h2>{resume?.resumeName ?? "No resume uploaded"}</h2>{resume?.resumeSize && <p>{(resume.resumeSize/1024/1024).toFixed(2)} MB · PDF</p>}<p>Upload a PDF resume up to 4 MB.</p></div>{notice&&<div className={`alert ${notice.type} span-two`} role="status">{notice.text}</div>}<form className="resume-actions" onSubmit={upload}><input name="resume" type="file" accept="application/pdf" required/><button className="button primary">{resume?.resumeName?"Replace resume":"Upload resume"}</button>{resume?.resumeName&&<button type="button" className="button danger" onClick={()=>void remove()}>Remove</button>}</form></section></DashboardShell>;
 }
 
 function SavedJobsPage() {

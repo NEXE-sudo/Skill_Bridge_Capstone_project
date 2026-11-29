@@ -220,7 +220,7 @@ describe("production-critical API workflows", () => {
     expect(invalid.status).toBe(400);
     const invalidExtension = await request(app).post("/api/users/me/resume").set(auth(student.token)).attach("resume", validPdf, { filename: "resume.txt", contentType: "application/pdf" });
     expect(invalidExtension.status).toBe(400);
-    const tooLarge = await request(app).post("/api/users/me/resume").set(auth(student.token)).attach("resume", Buffer.concat([validPdf, Buffer.alloc(5 * 1024 * 1024)]), { filename: "large.pdf", contentType: "application/pdf" });
+    const tooLarge = await request(app).post("/api/users/me/resume").set(auth(student.token)).attach("resume", Buffer.concat([validPdf, Buffer.alloc(4 * 1024 * 1024)]), { filename: "large.pdf", contentType: "application/pdf" });
     expect(tooLarge.status).toBe(413);
     const forbiddenRole = await request(app).post("/api/users/me/resume").set(auth(recruiter.token)).attach("resume", validPdf, { filename: "resume.pdf", contentType: "application/pdf" });
     expect(forbiddenRole.status).toBe(403);
